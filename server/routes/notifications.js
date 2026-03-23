@@ -1,30 +1,39 @@
 const express = require('express');
-const router = express.Router();
-const { db } = require('../db');
 const { authenticate } = require('../middleware/auth');
+const asyncHandler = require('../lib/asyncHandler');
+const {
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+} = require('../lib/repository');
 
-// GET /api/notifications
-router.get('/', authenticate, (req, res) => {
-  const notifications = db.prepare(`
-    SELECT * FROM notifications WHERE user_id = ?
-    ORDER BY created_at DESC LIMIT 50
-  `).all(req.user.id);
-  const unreadCount = db.prepare(
-    'SELECT COUNT(*) as cnt FROM notifications WHERE user_id = ? AND is_read = 0'
-  ).get(req.user.id).cnt;
-  res.json({ notifications, unreadCount });
-});
+const router = express.Router();
 
-// PUT /api/notifications/read-all
-router.put('/read-all', authenticate, (req, res) => {
-  db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(req.user.id);
-  res.json({ message: 'All marked as read' });
-});
+router.get(
+  '/',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const data = await listNotifications(req.user.id);
+    res.json(data);
+  })
+);
 
-// PUT /api/notifications/:id/read
-router.put('/:id/read', authenticate, (req, res) => {
-  db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?').run(req.params.id, req.user.id);
-  res.json({ message: 'Marked as read' });
-});
+router.put(
+  '/read-all',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    await markAllNotificationsRead(req.user.id);
+    res.json({ message: 'All marked as read' });
+  })
+);
+
+router.put(
+  '/:id/read',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    await markNotificationRead(req.params.id, req.user.id);
+    res.json({ message: 'Marked as read' });
+  })
+);
 
 module.exports = router;

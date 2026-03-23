@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build output
+build/
+dist/
+coverage/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+client/.env
+server/.env
+
+# Local app data and uploads
+server/uploads/
+server/data/
+server/*.db
+server/*.db-shm
+server/*.db-wal
+
+# Vercel local metadata
+.vercel/
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS / editor files
+.DS_Store
+**/.DS_Store

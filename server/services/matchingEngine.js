@@ -1,5 +1,10 @@
-const { db } = require('../db');
 const { v4: uuidv4 } = require('uuid');
+const {
+  createNotificationRecord,
+  getFoundItemByIdFromState,
+  getLostItemByIdFromState,
+} = require('../lib/repository');
+const { mutateState } = require('../lib/dataStore');
 
 /**
  * Weighted similarity scoring:
@@ -116,84 +121,75 @@ function computeScore(lostItem, foundItem) {
   return { score, breakdown };
 }
 
-function createNotification(userId, type, message, data = null) {
-  try {
-    db.prepare(`
-      INSERT INTO notifications (id, user_id, type, message, data)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(uuidv4(), userId, type, message, data ? JSON.stringify(data) : null);
-  } catch (e) {
-    console.error('Notification error:', e.message);
-  }
-}
-
 /**
  * Run matching for a newly created item.
  * @param {string} itemType - 'lost' or 'found'
  * @param {object} newItem  - the newly created item object
  */
-function runMatching(itemType, newItem) {
+async function runMatching(itemType, newItem) {
   try {
-    let candidates;
-    if (itemType === 'lost') {
-      candidates = db
-        .prepare("SELECT * FROM found_items WHERE status = 'open'")
-        .all();
-    } else {
-      candidates = db
-        .prepare("SELECT * FROM lost_items WHERE status = 'open'")
-        .all();
-    }
+    let createdMatches = 0;
 
-    const results = [];
+    await mutateState(async (state) => {
+      const candidates =
+        itemType === 'lost'
+          ? state.found_items.filter((item) => item.status === 'open')
+          : state.lost_items.filter((item) => item.status === 'open');
 
-    for (const candidate of candidates) {
-      const lostItem = itemType === 'lost' ? newItem : candidate;
-      const foundItem = itemType === 'found' ? newItem : candidate;
-      const { score } = computeScore(lostItem, foundItem);
+      const results = [];
 
-      if (score >= THRESHOLD) {
-        results.push({ candidate, score });
+      for (const candidate of candidates) {
+        const lostItem = itemType === 'lost' ? newItem : candidate;
+        const foundItem = itemType === 'found' ? newItem : candidate;
+        const { score } = computeScore(lostItem, foundItem);
+
+        if (score >= THRESHOLD) {
+          results.push({ candidate, score });
+        }
       }
-    }
 
-    // Sort by descending score
-    results.sort((a, b) => b.score - a.score);
+      results.sort((a, b) => b.score - a.score);
 
-    // Store top matches (max 5)
-    const top = results.slice(0, 5);
-    for (const { candidate, score } of top) {
-      const lostId = itemType === 'lost' ? newItem.id : candidate.id;
-      const foundId = itemType === 'found' ? newItem.id : candidate.id;
+      const top = results.slice(0, 5);
+      for (const { candidate, score } of top) {
+        const lostId = itemType === 'lost' ? newItem.id : candidate.id;
+        const foundId = itemType === 'found' ? newItem.id : candidate.id;
 
-      // Don't duplicate matches
-      const existing = db
-        .prepare(
-          'SELECT id FROM matches WHERE lost_item_id = ? AND found_item_id = ?'
-        )
-        .get(lostId, foundId);
+        const existing = state.matches.find(
+          (match) =>
+            match.lost_item_id === lostId && match.found_item_id === foundId
+        );
 
-      if (!existing) {
+        if (existing) {
+          continue;
+        }
+
         const matchId = uuidv4();
-        db.prepare(`
-          INSERT INTO matches (id, lost_item_id, found_item_id, score)
-          VALUES (?, ?, ?, ?)
-        `).run(matchId, lostId, foundId, score);
+        state.matches.push({
+          id: matchId,
+          lost_item_id: lostId,
+          found_item_id: foundId,
+          score,
+          status: 'pending',
+          created_at: new Date().toISOString(),
+        });
 
-        // Notify the person who lost
-        const lostItem = db.prepare('SELECT * FROM lost_items WHERE id = ?').get(lostId);
-        const foundItem = db.prepare('SELECT * FROM found_items WHERE id = ?').get(foundId);
+        const lostItem = getLostItemByIdFromState(state, lostId);
+        const foundItem = getFoundItemByIdFromState(state, foundId);
 
         if (lostItem) {
-          createNotification(
+          createNotificationRecord(
+            state,
             lostItem.user_id,
             'match',
             `A potential match (${score}% confidence) was found for your lost item: "${lostItem.title}"`,
             { matchId, lostItemId: lostId, foundItemId: foundId }
           );
         }
+
         if (foundItem) {
-          createNotification(
+          createNotificationRecord(
+            state,
             foundItem.user_id,
             'match',
             `Your found item "${foundItem.title}" may match someone's lost item report`,
@@ -201,11 +197,12 @@ function runMatching(itemType, newItem) {
           );
         }
 
-        console.log(`🔗 Match created: lost=${lostId} found=${foundId} score=${score}`);
+        createdMatches += 1;
+        console.log(`Match created: lost=${lostId} found=${foundId} score=${score}`);
       }
-    }
+    });
 
-    return top.length;
+    return createdMatches;
   } catch (err) {
     console.error('Matching engine error:', err.message);
     return 0;

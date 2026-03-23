@@ -4,10 +4,11 @@
   "description": "Backend for Campus Lost & Found Management System",
   "main": "index.js",
   "scripts": {
-    "start": "node --experimental-sqlite index.js",
-    "dev": "nodemon --exec 'node --experimental-sqlite' index.js"
+    "start": "node index.js",
+    "dev": "nodemon index.js"
   },
   "dependencies": {
+    "@vercel/blob": "^2.3.1",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
@@ -20,5 +21,8 @@
   },
   "devDependencies": {
     "nodemon": "^3.1.0"
+  },
+  "engines": {
+    "node": "22.x"
   }
 }
